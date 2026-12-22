@@ -1,0 +1,69 @@
+# Xteink X4C RPi Hub — Example Configuration / Пример конфигурации
+# Copy to config.yaml and adjust for your Raspberry Pi 4B.
+# Скопируйте в config.yaml и настройте под вашу Raspberry Pi 4B.
+
+server:
+  host: "0.0.0.0"
+  port: 8765
+  # Auth token sent in Authorization: Bearer <token> or X-Hub-Token header (and BLE envelope "t").
+  # Leave empty "" to disable authentication (NOT recommended on shared networks).
+  auth_token: "change-me-x4c-secret"
+  mdns_enabled: true
+  mdns_hostname: "rpi-hub"             # Advertises rpi-hub.local:8765 (_x4chub._tcp.local.)
+  cache_dir: "~/.cache/x4c-rpi-hub"
+
+ble:
+  enabled: true
+  adapter: "hci0"
+  local_name: "X4C-RPi-Hub"
+  max_download_bytes: 524288           # 512 KiB max for /chunk over BLE
+
+network:
+  wifi_iface: "wlan0"
+  hotspot_con_name: "x4c-hotspot"
+  hotspot_ssid: "X4C-RPi-Hotspot"
+  hotspot_password: "xteink1234"       # >= 8 chars for WPA2
+  hotspot_ip: "10.42.0.1"
+  connectivity_check_url: "http://connectivitycheck.gstatic.com/generate_204"
+
+telegram:
+  enabled: false
+  # Obtain api_id and api_hash from https://my.telegram.org
+  # Run `python -m rpi_hub.tg_login --config config.yaml` once to create the session.
+  api_id: 0
+  api_hash: ""
+  session_path: "~/.local/share/x4c-rpi-hub/telegram"
+  quick_replies:
+    - "Ок, понял!"
+    - "Скоро буду."
+    - "Сейчас читаю, отвечу чуть позже."
+    - "Спасибо!"
+    - "Да"
+    - "Нет"
+    - "Перезвоню позже."
+
+sites:
+  cache_ttl_sec: 600
+  presets:
+    - id: "habr"
+      name: "Хабр — Лучшее"
+      kind: "rss"
+      url: "https://habr.com/ru/rss/articles/top/daily/?fl=ru"
+    - id: "opennet"
+      name: "OpenNET — Новости"
+      kind: "rss"
+      url: "https://www.opennet.ru/opennews/opennews_all_utf.rss"
+    - id: "elementy"
+      name: "Элементы — Наука"
+      kind: "rss"
+      url: "https://elementy.ru/rss/news"
+
+files:
+  show_hidden: false
+  roots:
+    - id: "books"
+      name: "Книги на RPi"
+      path: "~/Books"
+    - id: "docs"
+      name: "Документы"
+      path: "~/Documents"

@@ -1,0 +1,28 @@
+# Upstream firmware clone (managed separately)
+firmware/
+
+# Local secrets & runtime configuration
+rpi-hub/config.yaml
+*.env
+.env.*
+*.session
+*.session-journal
+
+# Python virtual environments & caches
+.venv/
+.venv-pio/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

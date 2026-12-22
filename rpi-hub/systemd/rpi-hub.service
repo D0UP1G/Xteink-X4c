@@ -1,0 +1,25 @@
+[Unit]
+Description=Xteink X4C Raspberry Pi Hub (HTTP + BLE GATT Daemon)
+After=network-online.target bluetooth.service NetworkManager.service dbus.service
+Wants=network-online.target bluetooth.service NetworkManager.service
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__APP_DIR__
+Environment=PYTHONUNBUFFERED=1
+Environment=RPI_HUB_CONFIG=__APP_DIR__/config.yaml
+ExecStart=__APP_DIR__/.venv/bin/python -m rpi_hub.main
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Security hardening (compatible with D-Bus, BlueZ, and NetworkManager nmcli)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=__APP_DIR__ __HOME__/.cache/x4c-rpi-hub __HOME__/.local/share/x4c-rpi-hub
+SupplementaryGroups=bluetooth netdev
+
+[Install]
+WantedBy=multi-user.target
