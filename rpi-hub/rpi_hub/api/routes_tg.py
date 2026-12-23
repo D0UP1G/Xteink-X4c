@@ -22,13 +22,23 @@ class TgReplyBody(BaseModel):
     reply_to_msg_id: str | None = None
 
 
+@router.get("/folders")
+async def get_tg_folders(request: Request) -> dict[str, Any]:
+    return await request.app.state.tg_service.list_folders()
+
+
 @router.get("/dialogs")
 async def get_tg_dialogs(
     request: Request,
+    folder_id: int = Query(default=0),
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=15, ge=1, le=30),
 ) -> dict[str, Any]:
-    return await request.app.state.tg_service.list_dialogs(offset=offset, limit=limit)
+    return await request.app.state.tg_service.list_dialogs(
+        folder_id=folder_id,
+        offset=offset,
+        limit=limit,
+    )
 
 
 @router.get("/messages")

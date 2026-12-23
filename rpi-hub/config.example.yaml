@@ -67,3 +67,19 @@ files:
     - id: "docs"
       name: "Документы"
       path: "~/Documents"
+
+codeforces:
+  enabled: true
+  base_url: "https://codeforces.com"
+  handle: ""
+  # Optional session cookies exported from your browser (JSESSIONID, 39ce7).
+  # Never commit real cookies! Use `python -m rpi_hub.cf_login --config config.yaml`
+  # or POST /api/v1/cf/auth/login to store them in session_path (mode 0600).
+  cookies: {}
+  session_path: "~/.local/share/x4c-rpi-hub/cf_session.json"
+  # Optional directory with offline HTML/Markdown/TXT EDU study materials (no tasks/problems).
+  local_edu_dir: ""
+  # Math rendering mode for e-ink: "unicode" (crisp UTF-8 symbols) or "ascii"
+  math_mode: "unicode"
+  locale: "ru"
+  timeout_sec: 15.0

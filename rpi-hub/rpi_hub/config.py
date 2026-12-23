@@ -93,11 +93,33 @@ class FilesConfig(BaseModel):
     roots: list[FileRootConfig] = Field(default_factory=list)
 
 
+class CodeforcesConfig(BaseModel):
+    enabled: bool = True
+    base_url: str = "https://codeforces.com"
+    handle: str = ""
+    cookies: dict[str, str] = Field(default_factory=dict)
+    session_path: str = "~/.local/share/x4c-rpi-hub/cf_session.json"
+    local_edu_dir: str = ""
+    math_mode: Literal["unicode", "ascii"] = "unicode"
+    timeout_sec: float = Field(default=15.0, ge=2.0, le=60.0)
+    locale: str = "ru"
+
+    @property
+    def resolved_session_path(self) -> Path:
+        return Path(self.session_path).expanduser()
+
+    @property
+    def resolved_local_edu_dir(self) -> Path | None:
+        raw = (self.local_edu_dir or "").strip()
+        return Path(raw).expanduser() if raw else None
+
+
 class HubConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     ble: BleConfig = Field(default_factory=BleConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     telegram: TelegramConfig = Field(default_factory=TelegramConfig)
+    codeforces: CodeforcesConfig = Field(default_factory=CodeforcesConfig)
     sites: SitesConfig = Field(default_factory=SitesConfig)
     files: FilesConfig = Field(default_factory=FilesConfig)
 

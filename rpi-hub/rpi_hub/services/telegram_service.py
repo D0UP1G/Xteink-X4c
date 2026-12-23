@@ -14,6 +14,186 @@ logger = logging.getLogger(__name__)
 
 INLINE_MESSAGE_MAX_CHARS = 900
 PREVIEW_MAX_CHARS = 100
+FOLDER_SCAN_LIMIT = 200
+
+VIRTUAL_FOLDERS: list[dict[str, Any]] = [
+    {"id": 0, "title": "Все", "kind": "all", "is_default": True},
+    {"id": -1, "title": "Контакты", "kind": "contacts", "is_default": False},
+    {"id": -2, "title": "Не контакты", "kind": "non_contacts", "is_default": False},
+    {"id": -3, "title": "Каналы", "kind": "channels", "is_default": False},
+    {"id": -4, "title": "Группы", "kind": "groups", "is_default": False},
+]
+
+
+def _extract_filter_title(raw_title: Any, fallback: str) -> str:
+    """Extract plain UTF-8 title from Telethon 1.46 TextWithEntities or plain str."""
+    if raw_title is None:
+        return fallback
+    text_attr = getattr(raw_title, "text", None)
+    if text_attr is not None:
+        title = str(text_attr).strip()
+        return title or fallback
+    title = str(raw_title).strip()
+    return title or fallback
+
+
+def _input_peer_id(peer: Any) -> int | None:
+    """Convert a Telethon InputPeer/Peer (or mock int/namespace) to dialog.id format."""
+    if peer is None:
+        return None
+    if isinstance(peer, int):
+        return peer
+    user_id = getattr(peer, "user_id", None)
+    if user_id is not None:
+        return int(user_id)
+    chat_id = getattr(peer, "chat_id", None)
+    if chat_id is not None:
+        return -abs(int(chat_id))
+    channel_id = getattr(peer, "channel_id", None)
+    if channel_id is not None:
+        cid = abs(int(channel_id))
+        return cid if cid > 1_000_000_000_000 else -(1_000_000_000_000 + cid)
+    raw_id = getattr(peer, "id", None)
+    if raw_id is not None:
+        return int(raw_id)
+    return None
+
+
+def _peer_id_set(peers: Any) -> set[int]:
+    result: set[int] = set()
+    if not peers:
+        return result
+    for peer in peers:
+        pid = _input_peer_id(peer)
+        if pid is not None:
+            result.add(pid)
+    return result
+
+
+def _peer_id_list(peers: Any) -> list[int]:
+    result: list[int] = []
+    if not peers:
+        return result
+    for peer in peers:
+        pid = _input_peer_id(peer)
+        if pid is not None and pid not in result:
+            result.append(pid)
+    return result
+
+
+def _dialog_category(dialog: Any) -> tuple[bool, bool, bool, bool, bool]:
+    """Return (is_contact, is_non_contact, is_group, is_broadcast, is_bot) for a dialog."""
+    entity = getattr(dialog, "entity", None)
+    is_user = bool(getattr(dialog, "is_user", False))
+    is_group = bool(getattr(dialog, "is_group", False))
+    is_channel = bool(getattr(dialog, "is_channel", False))
+    megagroup = bool(getattr(entity, "megagroup", False))
+    is_bot = bool(getattr(entity, "bot", False))
+    is_contact = bool(getattr(entity, "contact", False))
+
+    if is_user:
+        if is_bot:
+            return False, False, False, False, True
+        if is_contact:
+            return True, False, False, False, False
+        return False, True, False, False, False
+    if is_group or megagroup:
+        return False, False, True, False, False
+    if is_channel:
+        return False, False, False, True, False
+    return False, False, True, False, False
+
+
+def _is_dialog_muted(dialog: Any) -> bool:
+    raw = getattr(dialog, "dialog", None)
+    notify = getattr(raw, "notify_settings", None)
+    if notify is None:
+        return bool(getattr(dialog, "muted", False))
+    if bool(getattr(notify, "silent", False)):
+        return True
+    mute_until = getattr(notify, "mute_until", None)
+    if mute_until is None:
+        return False
+    if isinstance(mute_until, datetime):
+        now = datetime.now(mute_until.tzinfo)
+        return mute_until > now
+    if isinstance(mute_until, (int, float)):
+        return mute_until > datetime.now().timestamp()
+    return False
+
+
+def _is_dialog_archived(dialog: Any) -> bool:
+    if bool(getattr(dialog, "archived", False)):
+        return True
+    return getattr(dialog, "folder_id", 0) == 1
+
+
+def _is_dialog_pinned(dialog: Any) -> bool:
+    if getattr(dialog, "pinned", None) is not None:
+        return bool(getattr(dialog, "pinned"))
+    raw = getattr(dialog, "dialog", None)
+    return bool(getattr(raw, "pinned", False))
+
+
+def _dialog_matches_virtual_folder(dialog: Any, folder_id: int) -> bool:
+    if folder_id == 0:
+        return True
+    is_contact, is_non_contact, is_group, is_broadcast, _is_bot = _dialog_category(dialog)
+    if folder_id == -1:
+        return is_contact
+    if folder_id == -2:
+        return is_non_contact
+    if folder_id == -3:
+        return is_broadcast
+    if folder_id == -4:
+        return is_group
+    return False
+
+
+def _dialog_matches_filter(dialog: Any, flt: Any) -> tuple[bool, bool]:
+    """Return (matches, is_pinned_in_filter) following Telegram DialogFilter precedence."""
+    cls_name = type(flt).__name__
+    if cls_name == "DialogFilterDefault":
+        return True, _is_dialog_pinned(dialog)
+
+    dlg_id = int(getattr(dialog, "id", 0))
+    pinned_ids = _peer_id_set(getattr(flt, "pinned_peers", None))
+    include_ids = _peer_id_set(getattr(flt, "include_peers", None))
+    if dlg_id in pinned_ids:
+        return True, True
+    if dlg_id in include_ids:
+        return True, False
+
+    if cls_name == "DialogFilterChatlist":
+        return False, False
+
+    exclude_ids = _peer_id_set(getattr(flt, "exclude_peers", None))
+    if dlg_id in exclude_ids:
+        return False, False
+
+    if bool(getattr(flt, "exclude_archived", False)) and _is_dialog_archived(dialog):
+        return False, False
+    if bool(getattr(flt, "exclude_muted", False)) and _is_dialog_muted(dialog):
+        return False, False
+    if bool(getattr(flt, "exclude_read", False)):
+        unread = int(getattr(dialog, "unread_count", 0) or 0)
+        raw = getattr(dialog, "dialog", None)
+        unread_mark = bool(getattr(raw, "unread_mark", False))
+        if unread <= 0 and not unread_mark:
+            return False, False
+
+    is_contact, is_non_contact, is_group, is_broadcast, is_bot = _dialog_category(dialog)
+    if is_bot and bool(getattr(flt, "bots", False)):
+        return True, False
+    if is_contact and bool(getattr(flt, "contacts", False)):
+        return True, False
+    if is_non_contact and bool(getattr(flt, "non_contacts", False)):
+        return True, False
+    if is_group and bool(getattr(flt, "groups", False)):
+        return True, False
+    if is_broadcast and bool(getattr(flt, "broadcasts", False)):
+        return True, False
+    return False, False
 
 
 def _format_dialog_date(dt: datetime | None) -> str:
@@ -251,11 +431,131 @@ class TelegramService:
             "unread_total": self._last_unread_total,
         }
 
-    async def list_dialogs(self, *, offset: int = 0, limit: int = 15) -> dict[str, Any]:
+    async def _fetch_raw_filters(self, client: Any) -> list[Any]:
+        """Fetch raw Telethon dialog filters; returns [] if unsupported or unavailable."""
+        if not callable(client):
+            return []
+        try:
+            from telethon.tl.functions.messages import GetDialogFiltersRequest
+
+            res = await client(GetDialogFiltersRequest())
+        except Exception as exc:
+            logger.debug("GetDialogFiltersRequest unavailable/failed: %s", exc)
+            return []
+
+        raw_filters = getattr(res, "filters", res)
+        if isinstance(raw_filters, (list, tuple)):
+            return list(raw_filters)
+        return []
+
+    def _build_folder_defs(self, raw_filters: list[Any]) -> tuple[list[dict[str, Any]], dict[int, Any]]:
+        """Build ordered folder descriptors and map of custom filter_id -> Telethon filter."""
+        custom_entries: list[dict[str, Any]] = []
+        filter_map: dict[int, Any] = {}
+        has_default = False
+
+        for flt in raw_filters:
+            cls_name = type(flt).__name__
+            if cls_name == "DialogFilterDefault":
+                has_default = True
+                continue
+            fid = getattr(flt, "id", None)
+            if fid is None:
+                continue
+            fid_int = int(fid)
+            if fid_int == 0:
+                has_default = True
+                continue
+            kind = "chatlist" if cls_name == "DialogFilterChatlist" else "custom"
+            title = _extract_filter_title(getattr(flt, "title", None), f"Папка {fid_int}")
+            filter_map[fid_int] = flt
+            custom_entries.append(
+                {
+                    "id": fid_int,
+                    "title": truncate_single_line(title, 32),
+                    "kind": kind,
+                    "is_default": False,
+                }
+            )
+
+        if not custom_entries:
+            return [dict(item) for item in VIRTUAL_FOLDERS], {}
+
+        folders = [{"id": 0, "title": "Все", "kind": "all", "is_default": True}]
+        folders.extend(custom_entries)
+        _ = has_default
+        return folders, filter_map
+
+    async def list_folders(self) -> dict[str, Any]:
+        """Return Telegram dialog folders (real Telethon filters or virtual tabs) with unread counts."""
         client = await self._ensure_ready()
+        raw_filters = await self._fetch_raw_filters(client)
+        folder_defs, filter_map = self._build_folder_defs(raw_filters)
+
+        try:
+            dialogs = await client.get_dialogs(limit=FOLDER_SCAN_LIMIT)
+        except OSError as exc:
+            self._online = False
+            raise ApiError(503, "TG_OFFLINE", f"Нет связи с Telegram: {exc}") from exc
+        except Exception as exc:
+            raise ApiError(503, "TG_OFFLINE", f"Ошибка загрузки диалогов Telegram: {exc}") from exc
+
+        total_unread = sum(int(getattr(d, "unread_count", 0) or 0) for d in dialogs)
+        self._last_unread_total = total_unread
+
+        items: list[dict[str, Any]] = []
+        for fdef in folder_defs:
+            fid = int(fdef["id"])
+            if fid == 0:
+                unread = total_unread
+            elif fid < 0:
+                unread = sum(
+                    int(getattr(d, "unread_count", 0) or 0)
+                    for d in dialogs
+                    if _dialog_matches_virtual_folder(d, fid)
+                )
+            else:
+                flt = filter_map[fid]
+                unread = sum(
+                    int(getattr(d, "unread_count", 0) or 0)
+                    for d in dialogs
+                    if _dialog_matches_filter(d, flt)[0]
+                )
+            items.append(
+                {
+                    "id": fid,
+                    "title": fdef["title"],
+                    "kind": fdef["kind"],
+                    "unread": unread,
+                    "is_default": bool(fdef["is_default"]),
+                }
+            )
+
+        return {"ok": True, "items": items}
+
+    async def list_dialogs(
+        self,
+        *,
+        folder_id: int = 0,
+        offset: int = 0,
+        limit: int = 15,
+    ) -> dict[str, Any]:
+        client = await self._ensure_ready()
+        folder_id = int(folder_id)
         offset = max(0, int(offset))
         limit = max(1, min(30, int(limit)))
-        fetch_count = offset + limit + 1
+
+        active_filter: Any = None
+        if folder_id > 0:
+            raw_filters = await self._fetch_raw_filters(client)
+            _, filter_map = self._build_folder_defs(raw_filters)
+            active_filter = filter_map.get(folder_id)
+            if active_filter is None:
+                raise ApiError(404, "NOT_FOUND", f"Папка Telegram {folder_id} не найдена")
+        elif folder_id < 0 and folder_id not in (-1, -2, -3, -4):
+            raise ApiError(404, "NOT_FOUND", f"Папка Telegram {folder_id} не найдена")
+
+        fetch_count = offset + limit + 1 if folder_id == 0 else max(FOLDER_SCAN_LIMIT, offset + limit + 1)
         try:
             dialogs = await client.get_dialogs(limit=fetch_count)
         except OSError as exc:
@@ -267,11 +567,32 @@ class TelegramService:
         # Update cached unread total from fetched slice
         self._last_unread_total = sum(int(getattr(d, "unread_count", 0) or 0) for d in dialogs)
 
-        has_more = len(dialogs) > offset + limit
-        page_dialogs = dialogs[offset : offset + limit]
+        matched: list[tuple[Any, bool]] = []
+        pinned_order: dict[int, int] = {}
+        if active_filter is not None:
+            for idx, pid in enumerate(_peer_id_list(getattr(active_filter, "pinned_peers", None))):
+                pinned_order[pid] = idx
+            for dlg in dialogs:
+                ok_match, is_pinned = _dialog_matches_filter(dlg, active_filter)
+                if ok_match:
+                    matched.append((dlg, is_pinned))
+        else:
+            for dlg in dialogs:
+                if _dialog_matches_virtual_folder(dlg, folder_id):
+                    matched.append((dlg, _is_dialog_pinned(dlg)))
+
+        # Sort pinned dialogs first (preserving pinned_peers order for custom folders)
+        pinned_entries = [item for item in matched if item[1]]
+        unpinned_entries = [item for item in matched if not item[1]]
+        if pinned_order:
+            pinned_entries.sort(key=lambda pair: pinned_order.get(int(getattr(pair[0], "id", 0)), 10**9))
+        ordered = pinned_entries + unpinned_entries
+
+        has_more = len(ordered) > offset + limit
+        page_dialogs = ordered[offset : offset + limit]
 
         items: list[dict[str, Any]] = []
-        for dlg in page_dialogs:
+        for dlg, is_pinned in page_dialogs:
             chat_id = str(getattr(dlg, "id", 0))
             title = str(getattr(dlg, "name", "") or getattr(dlg, "title", "") or chat_id)
             dlg_type, can_reply = _dialog_type_and_reply(dlg)
@@ -295,11 +616,13 @@ class TelegramService:
                     "date": date_str,
                     "preview": truncate_single_line(raw_preview, PREVIEW_MAX_CHARS),
                     "can_reply": can_reply,
+                    "pinned": is_pinned,
                 }
             )
 
         return {
             "ok": True,
+            "folder_id": folder_id,
             "offset": offset,
             "limit": limit,
             "has_more": has_more,

@@ -13,9 +13,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from rpi_hub import SERVICE_NAME, __version__
-from rpi_hub.api import routes_files, routes_net, routes_sites, routes_system, routes_tg
+from rpi_hub.api import routes_cf, routes_files, routes_net, routes_sites, routes_system, routes_tg
 from rpi_hub.api.deps import ApiError, error_response, map_http_exception
 from rpi_hub.config import HubConfig, load_config
+from rpi_hub.services.codeforces_service import CodeforcesEduService
 from rpi_hub.services.files_service import FilesService
 from rpi_hub.services.sites_service import SitesService
 from rpi_hub.services.telegram_service import TelegramService
@@ -168,6 +169,7 @@ def create_app(
     *,
     net_manager: Any = None,
     tg_service: TelegramService | None = None,
+    cf_service: CodeforcesEduService | None = None,
     sites_service: SitesService | None = None,
     files_service: FilesService | None = None,
     ble_server: Any = None,
@@ -217,6 +219,7 @@ def create_app(
     app.state.config = cfg
     app.state.net_manager = net_manager if net_manager is not None else _build_default_net_manager(cfg)
     app.state.tg_service = tg_service if tg_service is not None else TelegramService(cfg.telegram)
+    app.state.cf_service = cf_service if cf_service is not None else CodeforcesEduService(cfg.codeforces)
     app.state.sites_service = sites_service if sites_service is not None else SitesService(cfg.sites)
     app.state.files_service = files_service if files_service is not None else FilesService(cfg.files)
     app.state.ble_server = ble_server
@@ -245,6 +248,7 @@ def create_app(
     app.include_router(routes_system.router)
     app.include_router(routes_net.router)
     app.include_router(routes_tg.router)
+    app.include_router(routes_cf.router)
     app.include_router(routes_sites.router)
     app.include_router(routes_files.router)
 
